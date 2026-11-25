@@ -32,7 +32,7 @@
 
 #define BASE_ORD_NOTCH_SCALE_F0 700.0  /* -3dB point; Gaussian lowpass */
 #define EVENT_THRESH_MAX 3.6
-#define EVENT_THRESH_MIN 2.4
+#define EVENT_THRESH_MIN 1.8
 
 #define PHASE_LIN_TRUNC_THRESH 1e-6
 #define DO_FILTER_BANK_TEST 0
