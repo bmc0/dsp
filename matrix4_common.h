@@ -57,7 +57,7 @@
 /* #define ORD_DPWR_FALL_SCALE   2.0 */
 #define PWRCMP_RISE_TIME    160.0
 #define PWRCMP_FALL_TIME     15.0
-#define PWRCMP_FACTOR_SENS    0.1
+#define PWRCMP_FACTOR_MIN     0.1
 #define OFFSET_BASE_SCALE     1.0
 
 #define DELAY_EST_MAX_DELTA    0.8
@@ -77,8 +77,9 @@
 #define LOOKAHEAD_MB_DEFAULT       0.5
 #define SHELF_MULT_DEFAULT         M_SQRT1_2
 #define SHELF_F0_DEFAULT         500.0
-#define CONTOUR_PWRCMP_DEFAULT     1.0
-#define CONTOUR_PWRCMP_MB_DEFAULT  1.0
+#define CT_PWRCMP_SHELF_DEFAULT    1.0
+#define CT_PWRCMP_LP_DEFAULT       0.0
+#define CT_PWRCMP_SENS_DEFAULT     0.1
 #define LOWPASS_F0_DEFAULT      6000.0
 #define LOWPASS_ORDER_DEFAULT      0.5
 #define REAR_EVENT_MASK_DEFAULT    1.0
@@ -244,7 +245,7 @@ struct matrix4_config {
 	int c0, c1, enable_signal, do_phase_flip, use_fir_p;
 	int do_xtc, lookahead_frames, do_dpwr_decouple;
 	double surr_mult[2], fb_stop[2], rear_ev_mask;
-	double shelf_mult, shelf_f0, lowpass_f0, lowpass_order, contour_pwrcmp;
+	double shelf_mult, shelf_f0, lowpass_f0, lowpass_order, contour_pwrcmp[3];
 	double xtc_gain, xtc_itd, xtc_bp[2];
 	enum status_type status_type;
 	enum direct_path_mode dp_mode;
@@ -301,7 +302,7 @@ void draw_steering_bar(double, int, struct steering_bar *);
 #endif
 
 /* private functions */
-int event_state_init_priv(struct event_state *, double, double, double);
+int event_state_init_priv(struct event_state *, double, double, double, double);
 void event_config_init_priv(struct event_config *, double, double, double, enum unaligned_event_action);
 void process_events_priv(struct event_state *, const struct event_config *, const struct envs *,
 	const struct envs *, struct delay_est_state *, struct delay_est_hist *, double,
@@ -334,10 +335,11 @@ static inline double event_thresh_adj(double min, double max, double x)
 
 #ifndef DSP_MATRIX4_COMMON_H_NO_STATIC_FUNCTIONS
 /* note: must call event_state_cleanup() even on failure */
-static int event_state_init(struct event_state *ev, const struct stream_info *istream,
-	double base_thresh_scale, double base_ord_notch_scale)
+static int event_state_init(struct event_state *ev, const struct stream_info *istream, double base_thresh_scale,
+	double base_ord_notch_scale, double pwrcmp_factor_sens)
 {
-	return event_state_init_priv(ev, DOWNSAMPLED_FS(istream->fs), base_thresh_scale, base_ord_notch_scale);
+	return event_state_init_priv(ev, DOWNSAMPLED_FS(istream->fs), base_thresh_scale,
+		base_ord_notch_scale, pwrcmp_factor_sens);
 }
 
 static void event_config_init(struct event_config *evc, const struct stream_info *istream,

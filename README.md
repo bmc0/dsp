@@ -299,11 +299,11 @@ Example:
 		when C/S is positive and gradually removed as C/S goes from 0° to
 		-22.5°. The default values for `f0` and `order` are 6kHz and 0.5
 		(3dB/octave), respectively.
-	* `contour_pwrcmp=factor`  
+	* `contour_pwrcmp=shelf[:lowpass[:sens]]`  
 		Dynamic compensation for loss of high-frequency power related to
 		frequency contouring in surround outputs. Attempts to minimize
 		perceived timbral modification of both transient and sustained sounds.
-		The default value is 1.
+		The default values are 1, 0, and 0.1, respectively.
 	* `phase_flip[=true|false]`  
 		Dynamically flip the relative phase of the right surround output under
 		rear steering so that stongly rear-encoded sounds are in phase. The

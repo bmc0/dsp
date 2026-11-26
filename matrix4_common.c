@@ -108,7 +108,9 @@ int matrix4_config_init(const struct effect_info *ei, const struct stream_info *
 	config->shelf_f0 = SHELF_F0_DEFAULT;
 	config->lowpass_f0 = LOWPASS_F0_DEFAULT;
 	config->lowpass_order = LOWPASS_ORDER_DEFAULT;
-	config->contour_pwrcmp = (is_mb) ? CONTOUR_PWRCMP_MB_DEFAULT : CONTOUR_PWRCMP_DEFAULT;
+	config->contour_pwrcmp[0] = CT_PWRCMP_SHELF_DEFAULT;
+	config->contour_pwrcmp[1] = CT_PWRCMP_LP_DEFAULT;
+	config->contour_pwrcmp[2] = CT_PWRCMP_SENS_DEFAULT;
 	config->do_phase_flip = -1;
 	config->use_fir_p = USE_FIR_P_DEFAULT;
 	config->do_dpwr_decouple = DO_DPWR_DECOUPLE_DEFAULT;
@@ -232,9 +234,9 @@ int matrix4_config_init(const struct effect_info *ei, const struct stream_info *
 						CHECK_RANGE(config->shelf_f0 >= 100.0 && config->shelf_f0 <= 6000.0, "shelf: f0", goto opt_fail);
 					}
 					if (*opt_subarg1 != '\0') {
-						config->contour_pwrcmp = strtod(opt_subarg1, &endptr);
+						config->contour_pwrcmp[0] = strtod(opt_subarg1, &endptr);
 						CHECK_ENDPTR(opt_subarg1, endptr, "shelf: pwrcmp", goto opt_fail);
-						CHECK_RANGE(config->contour_pwrcmp >= 0.0 && config->contour_pwrcmp <= 1.0, "shelf: pwrcmp", goto opt_fail);
+						CHECK_RANGE(config->contour_pwrcmp[0] >= 0.0 && config->contour_pwrcmp[0] <= 1.0, "shelf: pwrcmp", goto opt_fail);
 						LOG_FMT(LL_ERROR, "%s: warning: shelf: pwrcmp argument deprecated; use contour_pwrcmp option instead", ei->name);
 					}
 				}
@@ -255,11 +257,17 @@ int matrix4_config_init(const struct effect_info *ei, const struct stream_info *
 					}
 				}
 				else if (is_opt(opt, "contour_pwrcmp=")) {
-					char *opt_arg = isolate(opt, '=');
-					if (*opt_arg == '\0') goto needs_arg;
-					config->contour_pwrcmp = strtod(opt_arg, &endptr);
-					CHECK_ENDPTR(opt_arg, endptr, opt, goto opt_fail);
-					CHECK_RANGE(config->contour_pwrcmp >= 0.0 && config->contour_pwrcmp <= 1.0, opt, goto opt_fail);
+					const char *opt_names[3] = { "contour_pwrcmp: shelf", "contour_pwrcmp: lowpass", "contour_pwrcmp: sens" };
+					char *opt_args[3] = { isolate(opt, '=') };
+					if (*opt_args[0] == '\0') goto needs_arg;
+					for (int k = 1; k < LENGTH(opt_args); ++k)
+						opt_args[k] = isolate(opt_args[k-1], ':');
+					for (int k = 0; k < LENGTH(opt_args); ++k) {
+						if (*opt_args[k] == '\0') continue;
+						config->contour_pwrcmp[k] = strtod(opt_args[k], &endptr);
+						CHECK_ENDPTR(opt_args[k], endptr, opt_names[k], goto opt_fail);
+						CHECK_RANGE(config->contour_pwrcmp[k] >= 0.0 && config->contour_pwrcmp[k] <= 1.0, opt, goto opt_fail);
+					}
 				}
 				else if (is_opt(opt, "phase_flip=")) {
 					char *opt_arg = isolate(opt, '=');
@@ -572,7 +580,8 @@ static inline double svf_pk_run(struct svf_pk_state *state, double s, double sca
 }
 
 #define DS_OFF_SCALE (OFFSET_BASE_SCALE*2.0*ACCOM_TIME/EVENT_MAX_HOLD_TIME)
-int event_state_init_priv(struct event_state *ev, double fs, double base_thresh_scale, double base_ord_notch_scale)
+int event_state_init_priv(struct event_state *ev, double fs, double base_thresh_scale,
+	double base_ord_notch_scale, double pwrcmp_factor_sens)
 {
 	for (int i = 0; i < 6; ++i) ewma_init(&ev->accom[i], fs, EWMA_RISE_TIME(ACCOM_TIME));
 	for (int i = 0; i < 2; ++i) ewma_init(&ev->norm[i], fs, EWMA_RISE_TIME(NORM_TIME));
@@ -590,6 +599,7 @@ int event_state_init_priv(struct event_state *ev, double fs, double base_thresh_
 	for (int i = 0; i < 2; ++i) ewma_init(&ev->offset[i], fs, EWMA_RISE_TIME(NORM_TIME*1.25));
 	for (int i = 2; i < 4; ++i) ewma_init(&ev->offset[i], fs, EWMA_RISE_TIME(NORM_TIME));
 	ewma_init(&ev->pwrcmp_factor, fs, EWMA_RISE_TIME(PWRCMP_RISE_TIME));
+	ewma_set(&ev->pwrcmp_factor, 1.0);
 	ev->base_ord_ns = (base_ord_notch_scale >= 1e-6) ? base_ord_notch_scale : 0.0;
 	ewma_init(&ev->ord_notch_scale, fs, EWMA_RISE_TIME(ORD_NOTCH_SCALE_RT*1000.0));
 	ewma_set(&ev->ord_notch_scale, 1.0);
@@ -619,7 +629,7 @@ int event_state_init_priv(struct event_state *ev, double fs, double base_thresh_
 		return 1;
 	}
 	ev->clip_thresh = EVENT_THRESH * base_thresh_scale * 100.0;
-	ev->pcf_sens = PWRCMP_FACTOR_SENS / base_thresh_scale;
+	ev->pcf_sens = pwrcmp_factor_sens / base_thresh_scale;
 	ev->off_thresh = ORD_OFFSET_THRESH * base_thresh_scale;
 	ev->ds_ord_thresh = EVENT_THRESH * ORD_WEIGHT_THRESH * base_thresh_scale;
 	return 0;
@@ -1514,7 +1524,7 @@ void process_events_priv(struct event_state *ev, const struct event_config *evc,
 #if DEBUG_POWER_ERROR
 	ewma_set(&ev->pwrcmp_factor, 1.0);
 #else
-	ewma_run_scale_asym(&ev->pwrcmp_factor, 1.0-smoothstep(max_d*ev->pcf_sens),
+	ewma_run_scale_asym(&ev->pwrcmp_factor, 1.0-smoothstep(max_d*ev->pcf_sens)*(1.0-PWRCMP_FACTOR_MIN),
 		ewma_get_last(&ev->drift_scale[1]), PWRCMP_RISE_TIME/PWRCMP_FALL_TIME);
 #endif
 	if (ev->t_hold) {

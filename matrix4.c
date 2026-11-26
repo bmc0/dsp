@@ -62,7 +62,7 @@ struct matrix4_state {
 	struct phase_flip_params pf_params;
 	struct direct_path_state dp;
 	double matrix_rs, matrix_adj[2];
-	double surr_mult[2], shelf_mult, lowpass_mult, contour_pwrcmp;
+	double surr_mult[2], shelf_mult, lowpass_mult, contour_pwrcmp[2];
 	ssize_t len, p, fade_frames, fade_p;
 #if DEBUG_POWER_ERROR
 	struct {
@@ -144,11 +144,14 @@ static sample_t * matrix4_effect_run(struct effect *e, ssize_t *frames, sample_t
 			const double sm_f[2] = { state->surr_mult[0]*cur_fade_mult, state->surr_mult[1]*cur_fade_mult };
 			const double surr_mult_rear = rs_scale*sm_f[1] + (1.0-rs_scale)*sm_f[0];
 			const double surr_mult = w*surr_mult_rear + (1.0-w)*sm_f[0];
-			const double ct_pcf = state->contour_pwrcmp * ewma_get_last(&state->ev.pwrcmp_factor);
+			const double ct_pcf[2] = {
+				state->contour_pwrcmp[0]*ewma_get_last(&state->ev.pwrcmp_factor),
+				state->contour_pwrcmp[1]*ewma_get_last(&state->ev.pwrcmp_factor),
+			};
 			const double shelf_ct0 = wct + (1.0-wct)*state->shelf_mult;
-			const double shelf_ct1 = (shelf_ct0-1.0)*ct_pcf + 1.0;
+			const double shelf_ct1 = (shelf_ct0-1.0)*ct_pcf[0] + 1.0;
 			const double lp_ct0 = wct + (1.0-wct)*state->lowpass_mult;
-			const double lp_ct1 = (lp_ct0-1.0)*ct_pcf + 1.0;
+			const double lp_ct1 = (lp_ct0-1.0)*ct_pcf[1] + 1.0;
 
 			struct axes *ax_dpwr = (state->do_dpwr_decouple) ? &state->ax_dpwr : &state->ax;
 			struct matrix_coefs m = {0};
@@ -309,13 +312,13 @@ static sample_t * matrix4_effect_run(struct effect *e, ssize_t *frames, sample_t
 		if (state->status_type == STATUS_TYPE_TEXT) {
 			snprintf(state->statusline.s, LENGTH(state->statusline.s),
 				"%s%s: lr: %+06.2f (%+06.2f); cs: %+06.2f (%+06.2f); "
-				"adj: %05.3f; pwrcmp: %05.3f; ord: %zd; diff: %zd; early: %zd; ign: %zd"
+				"adj: %05.3f; pwrcmp: %05.3f %05.3f; ord: %zd; diff: %zd; early: %zd; ign: %zd"
 			#if DEBUG_POWER_ERROR
 				"; pwr_err: %+05.2fdB"
 			#endif
 				, e->name, (state->disable) ? " [off]" : "",
 				TO_DEGREES(state->ax.lr), TO_DEGREES(state->ax_ev.lr), TO_DEGREES(state->ax.cs), TO_DEGREES(state->ax_ev.cs),
-				state->ev.adj, state->contour_pwrcmp*ewma_get_last(&state->ev.pwrcmp_factor),
+				state->ev.adj, state->contour_pwrcmp[0]*ewma_get_last(&state->ev.pwrcmp_factor), state->contour_pwrcmp[1]*ewma_get_last(&state->ev.pwrcmp_factor),
 				state->ev.ord_count, state->ev.diff_count, state->ev.early_count, state->ev.ignore_count
 			#if DEBUG_POWER_ERROR
 				, 10.0*log10(smf_get_last(&state->pwr_err_sm))
@@ -467,7 +470,7 @@ struct effect * matrix4_effect_init(const struct effect_info *ei, const struct s
 	cs_interp_set(&state->m_interp.rdir, 0.0);
 	direct_path_state_init(&state->dp, DOWNSAMPLED_FS(istream->fs), config.dp_mode);
 	smooth_state_init(&state->sm, istream->fs);
-	if (event_state_init(&state->ev, istream, 1.0, BASE_ORD_NOTCH_SCALE)) goto fail;
+	if (event_state_init(&state->ev, istream, 1.0, BASE_ORD_NOTCH_SCALE, config.contour_pwrcmp[2])) goto fail;
 	phase_flip_init_params(&state->pf_params, istream->fs);
 	const double pf_pos_rs = phase_flip_pos_rs(&state->ax, ewma_get_last(&state->ev.rs_scale));
 	cs_interp_set(&state->pf_ap_c0[0], phase_flip_ap1_c0(&state->pf_params, 1.0-pf_pos_rs));
@@ -493,7 +496,8 @@ struct effect * matrix4_effect_init(const struct effect_info *ei, const struct s
 	state->surr_mult[0] = config.surr_mult[0]*config.shelf_mult;
 	state->surr_mult[1] = config.surr_mult[1];
 	state->shelf_mult = 1.0/config.shelf_mult;
-	state->contour_pwrcmp = config.contour_pwrcmp;
+	state->contour_pwrcmp[0] = config.contour_pwrcmp[0];
+	state->contour_pwrcmp[1] = config.contour_pwrcmp[1];
 	if (config.lowpass_f0 > 0.0) {
 		const double lp_f = (istream->fs+config.lowpass_f0)/2.0;
 		state->lowpass_mult = pow(1.0/(1.0+(lp_f*lp_f/(config.lowpass_f0*config.lowpass_f0))), config.lowpass_order/2.0);

@@ -304,11 +304,11 @@ when C/S is positive and gradually removed as C/S goes from 0° to
 \-22.5°. The default values for \fIf0\fR and \fIorder\fR are 6kHz and 0.5
 (3dB/octave), respectively.
 .TP
-contour_pwrcmp=\fIfactor\fR
+contour_pwrcmp=\fIshelf\fR[:\fIlowpass\fR[:\fIsens\fR]]
 Dynamic compensation for loss of high-frequency power related to
 frequency contouring in surround outputs. Attempts to minimize
 perceived timbral modification of both transient and sustained sounds.
-The default value is 1.
+The default values are 1, 0, and 0.1, respectively.
 .TP
 phase_flip[=\fItrue\fR|\fIfalse\fR]
 Dynamically flip the relative phase of the right surround output under

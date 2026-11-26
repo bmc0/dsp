@@ -100,7 +100,7 @@ struct matrix4_band {
 	struct ewma_state ev_thresh;
 	struct xtc_state xtc;
 	struct ax_buf_frame *ax_buf;
-	double ev_thresh_max, ev_thresh_min, contour, rear_shelf, align_xfade_scale;
+	double ev_thresh_max, ev_thresh_min, contour[2], rear_shelf, align_xfade_scale;
 	int ev_maybe, ax_buf_p, ax_buf_len, align_xfade_p;
 #if DEBUG_POWER_ERROR
 	struct ewma_state pwr_err[2];
@@ -131,7 +131,7 @@ struct matrix4_mb_state {
 	struct phase_flip_params pf_params;
 	sample_t *syn_buf;
 	double matrix_rs, matrix_adj[2];
-	double surr_mult[2], contour_pwrcmp;
+	double surr_mult[2], contour_pwrcmp[2];
 	ssize_t drain_frames, latency_frames, align_latency_frames;
 	int syn_buf_p, syn_buf_len, align_ref_syn, fade_frames, fade_p;
 #if DEBUG_POWER_ERROR
@@ -169,16 +169,19 @@ static sample_t * matrix4_mb_test_fb_effect_run(struct effect *e, ssize_t *frame
 		double out_l = 0.0, out_r = 0.0, out_s = 0.0;
 		for (int k = 0; k < state->n_bands; ++k) {
 			struct matrix4_band *band = &state->band[k];
-			const double ct1 = (band->contour-1.0)*state->contour_pwrcmp + 1.0;
-			const double norm_mult = CALC_NORM_MULT(state->surr_mult[0]*ct1);
+			const double ct1[2] = {
+				(band->contour[0]-1.0)*state->contour_pwrcmp[0] + 1.0,
+				(band->contour[1]-1.0)*state->contour_pwrcmp[1] + 1.0,
+			};
+			const double norm_mult = CALC_NORM_MULT(state->surr_mult[0]*ct1[0]*ct1[1]);
 		#if FILTER_BANK_TEST_ANALYSIS
 			out_l += state->fb.an.s[k][0]*norm_mult;
 			out_r += state->fb.an.s[k][1]*norm_mult;
-			out_s += state->fb.an.s[k][0]*norm_mult*state->surr_mult[0]*band->contour;
+			out_s += state->fb.an.s[k][0]*norm_mult*state->surr_mult[0]*band->contour[0]*band->contour[1];
 		#else
 			out_l += state->fb.syn[0].s[k]*norm_mult;
 			out_r += state->fb.syn[1].s[k]*norm_mult;
-			out_s += state->fb.syn[0].s[k]*norm_mult*state->surr_mult[0]*band->contour;
+			out_s += state->fb.syn[0].s[k]*norm_mult*state->surr_mult[0]*band->contour[0]*band->contour[1];
 		#endif
 		}
 		for (int k = 0; k < e->istream.channels; ++k) {
@@ -503,10 +506,15 @@ static sample_t * matrix4_mb_effect_run(struct effect *e, ssize_t *frames, sampl
 				const double sm_f[2] = { state->surr_mult[0]*cur_fade_mult, state->surr_mult[1]*cur_fade_mult };
 				const double surr_mult_rear = rs_scale*sm_f[1] + (1.0-rs_scale)*sm_f[0];
 				const double surr_mult = w*surr_mult_rear + (1.0-w)*sm_f[0];
-				const double ct_pcf = state->contour_pwrcmp * band->ax_f.pwrcmp_factor;
-				const double ct0 = wct + (1.0-wct)*band->contour;
-				const double ct1 = (ct0-1.0)*ct_pcf + 1.0;
-				const double ct2 = ct0/ct1;
+				const double ct_pcf[2] = {
+					state->contour_pwrcmp[0]*band->ax_f.pwrcmp_factor,
+					state->contour_pwrcmp[1]*band->ax_f.pwrcmp_factor,
+				};
+				const double shelf_ct0 = wct + (1.0-wct)*band->contour[0];
+				const double shelf_ct1 = (shelf_ct0-1.0)*ct_pcf[0] + 1.0;
+				const double lp_ct0 = wct + (1.0-wct)*band->contour[1];
+				const double lp_ct1 = (lp_ct0-1.0)*ct_pcf[1] + 1.0;
+				const double ct0 = shelf_ct0*lp_ct0, ct1 = shelf_ct1*lp_ct1, ct2 = ct0/ct1;
 
 				struct axes *ax_dpwr = (state->do_dpwr_decouple) ? &band->ax_f.ax_dpwr : &band->ax_f.ax;
 				struct matrix_coefs m = {0};
@@ -671,7 +679,7 @@ static sample_t * matrix4_mb_effect_run(struct effect *e, ssize_t *frames, sampl
 				struct matrix4_band *band = &state->band[i];
 				snprintf(band->statusline.s, LENGTH(band->statusline.s),
 					"%s%s: band %2d: lr: %+06.2f (%+06.2f); cs: %+06.2f (%+06.2f); "
-					"adj: %05.3f; thresh: %05.3f; pwrcmp: %05.3f; ord: %zd; diff: %zd; early: %zd; ign: %zd"
+					"adj: %05.3f; thresh: %05.3f; pwrcmp: %05.3f %05.3f; ord: %zd; diff: %zd; early: %zd; ign: %zd"
 				#if STATUS_SHOW_ALIGN
 					"; dt: %+.1fus%s"
 				#endif
@@ -680,7 +688,7 @@ static sample_t * matrix4_mb_effect_run(struct effect *e, ssize_t *frames, sampl
 				#endif
 					, e->name, (state->disable) ? " [off]" : "", i,
 					TO_DEGREES(band->ax_f.ax.lr), TO_DEGREES(band->ax_f.ax_ev.lr), TO_DEGREES(band->ax_f.ax.cs), TO_DEGREES(band->ax_f.ax_ev.cs),
-					band->ev.adj, ewma_get_last(&band->ev_thresh), state->contour_pwrcmp*band->ax_f.pwrcmp_factor,
+					band->ev.adj, ewma_get_last(&band->ev_thresh), state->contour_pwrcmp[0]*band->ax_f.pwrcmp_factor, state->contour_pwrcmp[1]*band->ax_f.pwrcmp_factor,
 					band->ev.ord_count, band->ev.diff_count, band->ev.early_count, band->ev.ignore_count
 				#if STATUS_SHOW_ALIGN
 					, band->ax_f.syn_dt*1e6/e->istream.fs, (band->ev.unaligned) ? "*" : ""
@@ -938,7 +946,7 @@ struct effect * matrix4_mb_effect_init(const struct effect_info *ei, const struc
 		band->ev_thresh_max = EVENT_THRESH_MAX*thresh_scale[0];
 		band->ev_thresh_min = EVENT_THRESH_MIN*thresh_scale[0];
 		if (event_state_init(&band->ev, istream, band->ev_thresh_max*(1.0/EVENT_THRESH),
-			gauss_mag(BASE_ORD_NOTCH_SCALE_F0, fbp->fc[k], 0))) goto fail;
+			gauss_mag(BASE_ORD_NOTCH_SCALE_F0, fbp->fc[k], 0), config.contour_pwrcmp[2])) goto fail;
 		ewma_init(&band->ev_thresh, DOWNSAMPLED_FS(istream->fs), EWMA_RISE_TIME(EVENT_SAMPLE_TIME));
 		ewma_set(&band->ev_thresh, (config.uev_action) ? EVENT_THRESH_MIN*thresh_scale[1] : band->ev_thresh_max);
 		band->ax_buf_len = TIME_TO_FRAMES((an_tpeak_ref-an_tpeak)*0.7, DOWNSAMPLED_FS(istream->fs));
@@ -990,17 +998,19 @@ struct effect * matrix4_mb_effect_init(const struct effect_info *ei, const struc
 		struct matrix4_band *band = &state->band[k];
 		const double fc2 = fbp->fc[k]*fbp->fc[k];
 		const double shelf_norm_f2 = fc2/shelf_f02;
-		band->contour = sqrt((1.0/shelf_mult2+shelf_norm_f2)/(1.0+shelf_norm_f2));
+		band->contour[0] = sqrt((1.0/shelf_mult2+shelf_norm_f2)/(1.0+shelf_norm_f2));
 		if (lowpass_f02 > 0.0) {
 			const double lowpass_norm_f2 = fc2/lowpass_f02;
-			band->contour *= pow(1.0/(1.0+lowpass_norm_f2), config.lowpass_order/2.0);
+			band->contour[1] = pow(1.0/(1.0+lowpass_norm_f2), config.lowpass_order/2.0);
 		}
+		else band->contour[1] = 1.0;
 		band->rear_shelf = sqrt((1.0+0.1*shelf_norm_f2)/(1.0+shelf_norm_f2));
 		/* LOG_FMT(LL_VERBOSE, "%s: band %d: contour=%.4g", ei->name, k, band->contour); */
 	}
 	state->surr_mult[0] = config.surr_mult[0]*config.shelf_mult;
 	state->surr_mult[1] = config.surr_mult[1];
-	state->contour_pwrcmp = config.contour_pwrcmp;
+	state->contour_pwrcmp[0] = config.contour_pwrcmp[0];
+	state->contour_pwrcmp[1] = config.contour_pwrcmp[1];
 
 	ssize_t phase_lin_frames = TIME_TO_FRAMES(fbp->fir_len, istream->fs);
 	sample_t *filter = calloc(phase_lin_frames, sizeof(sample_t));
