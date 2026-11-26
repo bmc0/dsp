@@ -351,6 +351,11 @@ static void process_events(struct event_state *ev, const struct event_config *ev
 	struct axes *ax, struct axes *ax_ev, struct axes *ax_dpwr)
 {
 	process_events_priv(ev, evc, env, pwr_env, de, hist, NORM_ACCOM_FACTOR, thresh_scale, ax, ax_ev, ax_dpwr);
+#if 0
+	ax->lr = 0.0; ax->cs = 0.0;
+	*ax_ev = *ax; *ax_dpwr = *ax;
+	ewma_set(&ev->pwrcmp_factor, 1.0);
+#endif
 }
 
 static inline double fade_mult(ssize_t pos, ssize_t n, int is_out)

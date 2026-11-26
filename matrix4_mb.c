@@ -990,7 +990,7 @@ struct effect * matrix4_mb_effect_init(const struct effect_info *ei, const struc
 		struct matrix4_band *band = &state->band[k];
 		const double fc2 = fbp->fc[k]*fbp->fc[k];
 		const double shelf_norm_f2 = fc2/shelf_f02;
-		band->contour = sqrt((1.0+shelf_mult2*shelf_norm_f2)/(1.0+shelf_norm_f2));
+		band->contour = sqrt((1.0/shelf_mult2+shelf_norm_f2)/(1.0+shelf_norm_f2));
 		if (lowpass_f02 > 0.0) {
 			const double lowpass_norm_f2 = fc2/lowpass_f02;
 			band->contour *= pow(1.0/(1.0+lowpass_norm_f2), config.lowpass_order/2.0);
@@ -998,7 +998,7 @@ struct effect * matrix4_mb_effect_init(const struct effect_info *ei, const struc
 		band->rear_shelf = sqrt((1.0+0.1*shelf_norm_f2)/(1.0+shelf_norm_f2));
 		/* LOG_FMT(LL_VERBOSE, "%s: band %d: contour=%.4g", ei->name, k, band->contour); */
 	}
-	state->surr_mult[0] = config.surr_mult[0];
+	state->surr_mult[0] = config.surr_mult[0]*config.shelf_mult;
 	state->surr_mult[1] = config.surr_mult[1];
 	state->contour_pwrcmp = config.contour_pwrcmp;
 

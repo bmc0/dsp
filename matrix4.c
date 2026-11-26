@@ -148,7 +148,7 @@ static sample_t * matrix4_effect_run(struct effect *e, ssize_t *frames, sample_t
 			const double shelf_ct0 = wct + (1.0-wct)*state->shelf_mult;
 			const double shelf_ct1 = (shelf_ct0-1.0)*ct_pcf + 1.0;
 			const double lp_ct0 = wct + (1.0-wct)*state->lowpass_mult;
-			const double lp_ct1 = (lp_ct0-1.0)*pow(ct_pcf, 1.0/state->shelf_mult) + 1.0;
+			const double lp_ct1 = (lp_ct0-1.0)*ct_pcf + 1.0;
 
 			struct axes *ax_dpwr = (state->do_dpwr_decouple) ? &state->ax_dpwr : &state->ax;
 			struct matrix_coefs m = {0};
@@ -159,7 +159,7 @@ static sample_t * matrix4_effect_run(struct effect *e, ssize_t *frames, sample_t
 			};
 			union cmc_shelf_mult r_shelf_mult[2] = {
 				{ .arg = surr_mult*shelf_ct1 },
-				{ .arg = surr_mult*shelf_ct1*lp_ct1 },
+				{ .arg = surr_mult*lp_ct1 },
 			};
 			calc_matrix_coefs(&state->ax, ax_dpwr, &cmc_p, &m, r_shelf_mult, LENGTH(r_shelf_mult));
 
@@ -174,9 +174,9 @@ static sample_t * matrix4_effect_run(struct effect *e, ssize_t *frames, sample_t
 			cs_interp_insert(&state->m_interp.rsr, m.rsr);
 
 			cs_interp_insert(&state->m_interp.g_surr_shelf, shelf_ct0/shelf_ct1*r_shelf_mult[0].ret.surr);
-			cs_interp_insert(&state->m_interp.g_surr_lp, lp_ct0/lp_ct1*r_shelf_mult[1].ret.surr/MAXIMUM(r_shelf_mult[0].ret.surr, DBL_MIN));
+			cs_interp_insert(&state->m_interp.g_surr_lp, lp_ct0/lp_ct1*r_shelf_mult[1].ret.surr);
 			cs_interp_insert(&state->m_interp.g_front_shelf, r_shelf_mult[0].ret.front);
-			cs_interp_insert(&state->m_interp.g_front_lp, r_shelf_mult[1].ret.front/r_shelf_mult[0].ret.front);
+			cs_interp_insert(&state->m_interp.g_front_lp, r_shelf_mult[1].ret.front);
 
 			if (state->have_rears) {
 				const double rsw = smoothstep(state->ax.cs*(-2/M_PI_4)-1.0)*rs_scale;
@@ -202,10 +202,10 @@ static sample_t * matrix4_effect_run(struct effect *e, ssize_t *frames, sample_t
 		if (state->shelf_mult != 1.0) {
 			const sample_t g_surr_shelf = cs_interp(&state->m_interp.g_surr_shelf, state->s);
 			const sample_t g_front_shelf = cs_interp(&state->m_interp.g_front_shelf, state->s);
-			out_l = dyn_shelf_run(&state->front_shelf[0], out_l, g_front_shelf);
-			out_r = dyn_shelf_run(&state->front_shelf[1], out_r, g_front_shelf);
-			out_ls = dyn_shelf_run(&state->surr_shelf[0], out_ls, g_surr_shelf);
-			out_rs = dyn_shelf_run(&state->surr_shelf[1], out_rs, g_surr_shelf);
+			out_l = dyn_shelf_run(&state->front_shelf[0], out_l, 1.0/g_front_shelf)*g_front_shelf;
+			out_r = dyn_shelf_run(&state->front_shelf[1], out_r, 1.0/g_front_shelf)*g_front_shelf;
+			out_ls = dyn_shelf_run(&state->surr_shelf[0], out_ls, 1.0/g_surr_shelf)*g_surr_shelf;
+			out_rs = dyn_shelf_run(&state->surr_shelf[1], out_rs, 1.0/g_surr_shelf)*g_surr_shelf;
 		}
 		if (state->lowpass_mult != 1.0) {
 			const sample_t g_surr_lp = cs_interp(&state->m_interp.g_surr_lp, state->s);
@@ -452,6 +452,10 @@ struct effect * matrix4_effect_init(const struct effect_info *ei, const struct s
 		dyn_shelf_init(&state->surr_lp[i],     istream->fs, config.lowpass_f0);
 		dyn_shelf_init(&state->front_shelf[i], istream->fs, config.shelf_f0);
 		dyn_shelf_init(&state->front_lp[i],    istream->fs, config.lowpass_f0);
+		cs_interp_set(&state->m_interp.g_surr_shelf, 1.0);  /* FIXME */
+		cs_interp_set(&state->m_interp.g_surr_lp, 1.0);
+		cs_interp_set(&state->m_interp.g_front_shelf, 1.0);
+		cs_interp_set(&state->m_interp.g_front_lp, 1.0);
 	}
 	for (int i = 0; i < 4; ++i) dyn_shelf_init(&state->sr_shelf[i], istream->fs, config.shelf_f0);
 	smf_asym_init(&state->bg_cs, DOWNSAMPLED_FS(istream->fs), SMF_RISE_TIME(ACCOM_TIME*2.0), 0.01, 1e-6);
@@ -486,9 +490,9 @@ struct effect * matrix4_effect_init(const struct effect_info *ei, const struct s
 	if (check_alloc(ei->name, state->bufs[0])) goto fail;
 	state->bufs[1] = calloc(state->len, sizeof(sample_t));
 	if (check_alloc(ei->name, state->bufs[1])) goto fail;
-	state->surr_mult[0] = config.surr_mult[0];
+	state->surr_mult[0] = config.surr_mult[0]*config.shelf_mult;
 	state->surr_mult[1] = config.surr_mult[1];
-	state->shelf_mult = config.shelf_mult;
+	state->shelf_mult = 1.0/config.shelf_mult;
 	state->contour_pwrcmp = config.contour_pwrcmp;
 	if (config.lowpass_f0 > 0.0) {
 		const double lp_f = (istream->fs+config.lowpass_f0)/2.0;
