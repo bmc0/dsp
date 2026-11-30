@@ -1049,7 +1049,6 @@ static double estimate_delay(struct delay_est_state *de, struct delay_est_hist *
 	};
 	if (de->max_abs_cs < M_PI/32) {
 		small_cs:
-		delay_est_set_prev(de, ref_dt, &ref);
 		if (r_max) *r_max = ref;
 		return ref_dt;
 	}
