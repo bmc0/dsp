@@ -71,7 +71,7 @@
 #define MATRIX_RS_DEFAULT          1.0
 #define MATRIX_ADJ0_DEFAULT        0.5
 #define MATRIX_ADJ1_DEFAULT        1.0
-#define SURR_MULT_DEFAULT          M_SQRT1_2
+#define SURR_MULT_DEFAULT          0.8414
 #define SURR_MULT_REAR_DEFAULT     1.0
 #define LOOKAHEAD_DEFAULT          0.5
 #define LOOKAHEAD_MB_DEFAULT       0.5

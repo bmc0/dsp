@@ -266,7 +266,7 @@ Example:
 	steering. As steering moves from neutral to half rear, `surround_level_rear`
 	gradually takes effect. This allows fine-tuning of the overall front/rear
 	balance while still allowing full level from the surrounds when needed. The
-	default levels are -3dB and 0dB, respectively.
+	default levels are -1.5dB and 0dB, respectively.
 
 	The surround outputs should be delayed or otherwise decorrelated from the
 	fronts using the `delay` and/or `decorrelate` effects. Delays in the range
