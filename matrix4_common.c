@@ -1335,11 +1335,13 @@ void process_events_priv(struct event_state *ev, const struct event_config *evc,
 			double ev_dt = ev->align_dt, adj_thresh = thresh;
 			const struct axes ev_ord = { .lr = ewma_get_last(&ev->avg[0]), .cs = ewma_get_last(&ev->avg[1]) };
 			struct axes ev_dir = { .lr = ewma_get_last(&ev->avg[2]), .cs = ewma_get_last(&ev->avg[3]) };
+			const int prev_unaligned = ev->unaligned;
+			const double prev_align_avg[2] = { ewma_get_last(&ev->align_avg),
+				(have_delay_est) ? ewma_get_last(&hist->align_avg) : 0.0 };
 			if (ev->t_delay_est < 0) {
 				const double dt = estimate_delay(de, hist, ev->align_dt, &ev->align_max, &de_bin_idx);
 				const double tol = (evc->uev_action == UNALIGNED_EVENT_ACTION_ALIGN) ? de->ra_tol : de->tol;
 				const double avg_v = (isnan(dt) || fabs(dt) > de->tol) ? -1.0 : 1.0;
-				const double prev_align_avg[2] = { ewma_get_last(&ev->align_avg), ewma_get_last(&hist->align_avg) };
 				const double align_wavg = (ewma_run(&ev->align_avg, avg_v)+ewma_run(&hist->align_avg, avg_v))*0.5;
 				if (isnan(dt) || fabs(dt-ev->align_dt) > tol
 			#if DELAY_EST_FRONT_BIAS
@@ -1373,7 +1375,6 @@ void process_events_priv(struct event_state *ev, const struct event_config *evc,
 					}
 				}
 				else if (axes_mag(&ev->align_max) > axes_mag(&ev_dir)) ev_dir = ev->align_max;
-				const int prev_unaligned = ev->unaligned;
 				ev->unaligned = (align_wavg < DELAY_EST_AVG_THRESH || fabs(ev_dt) > de->tol);
 				if (hist->n && !ev->unaligned && axes_strongly_rear(&ev_dir)) {
 					double wnrb = 0.0, max_wnrb = 0.0;
@@ -1420,11 +1421,6 @@ void process_events_priv(struct event_state *ev, const struct event_config *evc,
 					adj_thresh = event_thresh_adj(thresh, thresh*de->ev_thr, thresh_fact/(hist->n-1));
 				}
 				else adj_thresh = thresh*de->ev_thr;
-				if (ev->max[1] < adj_thresh) {
-					ewma_set(&ev->align_avg, prev_align_avg[0]);
-					ewma_set(&hist->align_avg, prev_align_avg[1]);
-					ev->unaligned = prev_unaligned;
-				}
 			}
 			else if (axes_mag(&ev_dir) > evc->diff_lim) {
 				ev->flags[1] |= EVENT_FLAG_USE_ORD;
@@ -1433,21 +1429,25 @@ void process_events_priv(struct event_state *ev, const struct event_config *evc,
 			ev->t_delay_est = ev->t_sample = 0;
 			if (ev->flags[1] & EVENT_FLAG_ALLOW_MASK && (ev->flags[1] & EVENT_FLAG_UNALIGNED
 					|| (ev->flags[1] & EVENT_FLAG_USE_ORD && !(ev->flags[0] & EVENT_FLAG_USE_ORD)))) {
-				++ev->ignore_count;
 				/* LOG_FMT(LL_VERBOSE, "%s(): ignoring event: lr: %+06.2f°; cs: %+06.2f°",
 					__func__, TO_DEGREES(ev_dir.lr), TO_DEGREES(ev_dir.cs)); */
+				ignore_event:
+				ewma_set(&ev->align_avg, prev_align_avg[0]);
+				if (have_delay_est) ewma_set(&hist->align_avg, prev_align_avg[1]);
+				ev->unaligned = prev_unaligned;
+				++ev->ignore_count;
 			}
 			else if (!have_delay_est && evc->rear_ev_mask > 0.0 && axes_rear(&ev_dir)
 					&& ((ev->flags[1] & EVENT_FLAG_L && l_event < adj_thresh*evc->rear_ev_mask)
 						|| (ev->flags[1] & EVENT_FLAG_R && r_event < adj_thresh*evc->rear_ev_mask))) {
-				++ev->ignore_count;
 				/* LOG_FMT(LL_VERBOSE, "%s(): ignoring short-duration rear event: lr: %+06.2f°; cs: %+06.2f°",
 					__func__, TO_DEGREES(ev_dir.lr), TO_DEGREES(ev_dir.cs)); */
+				goto ignore_event;
 			}
 			else if (ev->max[1] < adj_thresh) {
-				++ev->ignore_count;
 				/* LOG_FMT(LL_VERBOSE, "%s(): ignoring below-threshold event: lr: %+06.2f°; cs: %+06.2f°",
 					__func__, TO_DEGREES(ev_dir.lr), TO_DEGREES(ev_dir.cs)); */
+				goto ignore_event;
 			}
 			else {
 				if (have_delay_est && !(ev->flags[1] & EVENT_FLAG_UNALIGNED)) {
