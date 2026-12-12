@@ -27,12 +27,12 @@
 #include "util.h"
 
 /* Tunables */
-#define DEFAULT_BANDWIDTH   0.939
-#define DEFAULT_ALIAS       0.0
-#define SINC_MAX_OVERSAMPLE 2
+#define DEFAULT_BANDWIDTH 0.939
+#define DEFAULT_ALIAS     0.0
 
 #define window(x) window_albrecht9c3(x)
 #define M_FACT 17.7822
+#define STOP_FREQ 4.0  /* decays to epsilon at approx. fc+width*4 */
 
 struct resample_state {
 	struct {
@@ -261,13 +261,12 @@ struct effect * resample_effect_init(const struct effect_info *ei, const struct 
 	state->ratio.n = rate / gcd;
 	state->ratio.d = istream->fs / gcd;
 	const int max_factor = MAXIMUM(state->ratio.n, state->ratio.d);
-	const int min_factor = MINIMUM(state->ratio.n, state->ratio.d);
 
 	/* calulate params for windowed sinc function */
 	const int m = lround(2.0*M_FACT*max_rate / (min_rate*(1.0-bw)*(1.0+alias)));
 	const double width = M_FACT*max_rate / m;
 	const double fc = (min_rate-width*(1.0-alias)) / max_rate;
-	const int sinc_os = MINIMUM(min_factor, SINC_MAX_OVERSAMPLE);
+	const int sinc_os = ceil(fc+2.0*M_FACT*STOP_FREQ/m);
 	const double fc_os = fc / sinc_os;
 	const int m_os = (m + 1) * sinc_os - 1;
 
