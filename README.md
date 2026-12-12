@@ -417,9 +417,12 @@ Example:
 	1       | Polyphase FIR (6x) → cubic B-spline (default).
 	2       | Polyphase FIR (16x) → cubic B-spline (best quality).
 
-* `resample [bandwidth] fs[k]|x{mult}|/{div}`  
+* `resample [-b bandwidth] [-a[alias]] fs[k]|x{mult}|/{div}`  
 	High-quality sinc resampler with >230dB SNR. The default `bandwidth` is
-	0.939.
+	0.939. By default, the filter reaches full stopband attenuation at Nyquist.
+	If the `-a` option is given without an argument, the filter is instead half
+	magnitude at Nyquist. These two extremes correspond to `alias` values of 0
+	and 1, respectively.
 
 	**Note:** Changing the sample rate of only a subset of channels within an
 	effects chain is not currently supported. Consequently, `resample` ignores

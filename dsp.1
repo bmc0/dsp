@@ -447,9 +447,12 @@ _
 2|Polyphase FIR (16x) → cubic B-spline (best quality).
 .TE
 .TP
-\fBresample\fR [\fIbandwidth\fR] \fIfs\fR[\fBk\fR]|x{\fImult\fR}|/{\fIdiv\fR}
+\fBresample\fR [\fB\-b\fR \fIbandwidth\fR] [\fB\-a\fR[\fIalias\fR]] \fIfs\fR[\fBk\fR]|x{\fImult\fR}|/{\fIdiv\fR}
 High-quality sinc resampler with >230dB SNR. The default \fIbandwidth\fR is
-0.939.
+0.939. By default, the filter reaches full stopband attenuation at Nyquist.
+If the \fB\-a\fR option is given without an argument, the filter is instead half
+magnitude at Nyquist. These two extremes correspond to \fIalias\fR values of 0
+and 1, respectively.
 .sp 0.5
 \fBNote:\fR Changing the sample rate of only a subset of channels within an
 effects chain is not currently supported. Consequently, \fBresample\fR ignores

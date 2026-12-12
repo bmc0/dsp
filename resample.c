@@ -28,6 +28,7 @@
 
 /* Tunables */
 #define DEFAULT_BANDWIDTH   0.939
+#define DEFAULT_ALIAS       0.0
 #define SINC_MAX_OVERSAMPLE 2
 
 #define window(x) window_albrecht9c3(x)
@@ -172,22 +173,45 @@ static void resample_effect_destroy(struct effect *e)
 
 struct effect * resample_effect_init(const struct effect_info *ei, const struct stream_info *istream, const char *channel_selector, const char *dir, int argc, const char *const *argv)
 {
-	char *endptr;
+	double bw = DEFAULT_BANDWIDTH, alias = DEFAULT_ALIAS;
+	struct dsp_getopt_state g = DSP_GETOPT_STATE_INITIALIZER;
 	const char *rate_arg = NULL, *bw_arg = NULL;
-	int rate;
-	double bw = DEFAULT_BANDWIDTH;
 	sample_t *sinc = NULL;
+	int opt, rate;
+	char *endptr;
 
-	if (argc < 2 || argc > 3) {
+	while ((opt = dsp_getopt(&g, argc-1, argv, "b:a::")) != -1) {
+		switch (opt) {
+		case 'b':
+			bw = strtod(g.arg, &endptr);
+			CHECK_ENDPTR(g.arg, endptr, "bandwidth", return NULL);
+			CHECK_RANGE(bw >= 0.0 && bw <= 0.999, "bandwidth", return NULL);
+			break;
+		case 'a':
+			if (g.arg) {
+				alias = strtod(g.arg, &endptr);
+				CHECK_ENDPTR(g.arg, endptr, "alias", return NULL);
+				CHECK_RANGE(alias >= 0.0 && alias <= 1.0, "alias", return NULL);
+			}
+			else alias = 1.0;
+			break;
+		default:
+			dsp_getopt_print_error(&g, opt, argv[0]);
+			goto print_usage;
+		}
+	}
+	if (g.ind < argc-2) {
+		print_usage:
 		print_effect_usage(ei);
 		return NULL;
 	}
-	if (argc == 3) {
-		bw_arg = argv[1];
-		rate_arg = argv[2];
+	if (g.ind == argc-2) {
+		bw_arg = argv[g.ind];
+		rate_arg = argv[g.ind+1];
 	}
-	else rate_arg = argv[1];
+	else rate_arg = argv[g.ind];
 	if (bw_arg) {
+		LOG_FMT(LL_ERROR, "%s: warning: bandwidth arg deprecated; please use '-b' option instead", argv[0]);
 		bw = strtod(bw_arg, &endptr);
 		CHECK_ENDPTR(bw_arg, endptr, "bandwidth", return NULL);
 		CHECK_RANGE(bw >= 0.0 && bw <= 0.999, "bandwidth", return NULL);
@@ -240,9 +264,9 @@ struct effect * resample_effect_init(const struct effect_info *ei, const struct 
 	const int min_factor = MINIMUM(state->ratio.n, state->ratio.d);
 
 	/* calulate params for windowed sinc function */
-	const int m = lround(2.0*M_FACT*max_rate / (min_rate*(1.0-bw)));
+	const int m = lround(2.0*M_FACT*max_rate / (min_rate*(1.0-bw)*(1.0+alias)));
 	const double width = M_FACT*max_rate / m;
-	const double fc = (min_rate-width) / max_rate;
+	const double fc = (min_rate-width*(1.0-alias)) / max_rate;
 	const int sinc_os = MINIMUM(min_factor, SINC_MAX_OVERSAMPLE);
 	const double fc_os = fc / sinc_os;
 	const int m_os = (m + 1) * sinc_os - 1;
@@ -265,10 +289,8 @@ struct effect * resample_effect_init(const struct effect_info *ei, const struct 
 	state->sinc_fr_len = sinc_len + 1;
 
 	/* calculate output delay */
-	if (rate == max_rate)
-		state->out_delay = m / 2;
-	else
-		state->out_delay = lround(m / 2 * ((double) state->ratio.n / state->ratio.d));
+	if (rate == max_rate) state->out_delay = m / 2;
+	else state->out_delay = lround(m / 2 * ((double) state->ratio.n / state->ratio.d));
 
 	/* allocate arrays, construct fftw plans */
 	state->input = calloc(e->ostream.channels, sizeof(sample_t *));
