@@ -32,7 +32,7 @@
 
 #define window(x) window_albrecht9c3(x)
 #define M_FACT 17.7822
-#define STOP_FREQ 4.0  /* decays to epsilon at approx. fc+width*4 */
+#define STOP_FREQ 4.3  /* above fc in units of transition band width */
 
 struct resample_state {
 	struct {
@@ -262,17 +262,12 @@ struct effect * resample_effect_init(const struct effect_info *ei, const struct 
 	state->ratio.d = istream->fs / gcd;
 	const int max_factor = MAXIMUM(state->ratio.n, state->ratio.d);
 
-	/* calulate params for windowed sinc function */
-	const int m = lround(2.0*M_FACT*max_rate / (min_rate*(1.0-bw)*(1.0+alias)));
-	const double width = M_FACT*max_rate / m;
-	const double fc = (min_rate-width*(1.0-alias)) / max_rate;
-	const int sinc_os = ceil(fc+2.0*M_FACT*STOP_FREQ/m);
-	const double fc_os = fc / sinc_os;
-	const int m_os = (m + 1) * sinc_os - 1;
+	/* derived filter specs */
+	const double width = 0.5*min_rate*(1.0-bw)*(1.0+alias);
+	const double fc = 0.5*(min_rate-width*(1.0-alias));
 
-	/* determine array lengths */
-	int len_mult = (m + 1) / max_factor;
-	if ((m + 1) % max_factor != 0) len_mult += 1;
+	/* array lengths */
+	int len_mult = ceil((max_rate*M_FACT/width+1.0)/max_factor);
 	if (len_mult > 16) {  /* 17 is the first slow size */
 		const int fast_len_mult = next_fast_fftw_len(len_mult);
 		if (fast_len_mult != len_mult
@@ -281,15 +276,21 @@ struct effect * resample_effect_init(const struct effect_info *ei, const struct 
 					|| next_fast_fftw_len(state->ratio.d) == state->ratio.d))
 			len_mult = fast_len_mult;
 	}
-	const int sinc_len = max_factor * len_mult * sinc_os;
 	state->in_len = state->ratio.d * len_mult;
 	state->out_len = state->ratio.n * len_mult;
 	state->tmp_fr_len = max_factor * len_mult + 1;
+	const int sinc_len = lrint(2.0*max_factor*len_mult*(fc+width*STOP_FREQ)/max_rate);
 	state->sinc_fr_len = sinc_len + 1;
+	state->out_delay = lrint(0.5*rate*M_FACT/width);
 
-	/* calculate output delay */
-	if (rate == max_rate) state->out_delay = m / 2;
-	else state->out_delay = lround(m / 2 * ((double) state->ratio.n / state->ratio.d));
+	/* filter parameters */
+	const double sinc_rate = (double) max_rate*sinc_len / (max_factor*len_mult);
+	const double norm_fc = 2.0*fc/sinc_rate;
+	const double m = sinc_rate*M_FACT/width;
+	if (state->out_delay*sinc_rate/rate - 0.5*m < -1.0) ++state->out_delay;
+	const double offset = state->out_delay*sinc_rate/rate - 0.5*m;
+	if (offset < -1.0 || m+offset > sinc_len)  /* should never happen */
+		LOG_FMT(LL_ERROR, "%s: BUG: offset out of range: %g", argv[0], offset);
 
 	/* allocate arrays, construct fftw plans */
 	state->input = calloc(e->ostream.channels, sizeof(sample_t *));
@@ -334,16 +335,16 @@ struct effect * resample_effect_init(const struct effect_info *ei, const struct 
 	memset(state->tmp_fr, 0, state->tmp_fr_len * sizeof(fftw_complex));
 	memset(state->tmp_fr_2, 0, state->tmp_fr_len * sizeof(fftw_complex));
 
-	/* generate windowed sinc function (note: endpoints are assumed to be zero) */
-	for (int i = 1; i < m_os; ++i)
-		sinc[i] = norm_sinc((i*2 - m_os)/2.0, fc_os) * window((double) i / m_os);
+	/* generate windowed sinc function */
+	for (int i = 0; i < sinc_len; ++i)
+		sinc[i] = norm_sinc((i-offset)-0.5*m, norm_fc) * window((i-offset)/m);
 
 	fftw_execute(sinc_plan);
 	fftw_destroy_plan(sinc_plan);
 	fftw_free(sinc);
 
-	LOG_FMT(LL_VERBOSE, "%s: info: gcd=%d ratio=%d/%d width=%fHz fc=%f filter_len=%d in_len=%d out_len=%d sinc_oversample=%d",
-		argv[0], gcd, state->ratio.n, state->ratio.d, width, fc, m+1, state->in_len, state->out_len, sinc_os);
+	LOG_FMT(LL_VERBOSE, "%s: info: gcd=%d ratio=%d/%d width=%gHz fc=%gHz m=%g filter_len=%d in_len=%d out_len=%d",
+		argv[0], gcd, state->ratio.n, state->ratio.d, width, fc, m, sinc_len, state->in_len, state->out_len);
 
 	return e;
 
