@@ -263,8 +263,8 @@ struct effect * resample_effect_init(const struct effect_info *ei, const struct 
 	const int max_factor = MAXIMUM(state->ratio.n, state->ratio.d);
 
 	/* derived filter specs */
-	const double width = 0.5*min_rate*(1.0-bw)*(1.0+alias);
-	const double fc = 0.5*(min_rate-width*(1.0-alias));
+	const double fc = 0.5*min_rate*(bw+0.5*(1.0-bw)*(1.0+alias));
+	const double width = 2.0*fc-min_rate*bw;
 
 	/* array lengths */
 	int len_mult = ceil((max_rate*M_FACT/width+1.0)/max_factor);
